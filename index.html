@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Weather App - Vue.js 3 (Advanced)</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div id="app">
+        <div class="container">
+            <!-- Header -->
+            <header class="header">
+                <div class="header-content">
+                    <h1 class="title">🌤️ Weather App</h1>
+                    <p class="subtitle">Advanced Weather Intelligence</p>
+                </div>
+                <div class="header-controls">
+                    <button @click="toggleTempUnit" class="unit-toggle" title="Toggle temperature unit">
+                        °{{ tempUnit }}
+                    </button>
+                    <button @click="toggleDarkMode" class="theme-toggle" title="Toggle dark mode">
+                        {{ darkMode ? '☀️' : '🌙' }}
+                    </button>
+                    <button @click="toggleAutoRefresh" class="auto-refresh-toggle" 
+                            :class="{ active: autoRefreshEnabled }" title="Toggle auto-refresh">
+                        ⟳
+                    </button>
+                </div>
+            </header>
+
+            <main class="main">
+                <!-- Search Section -->
+                <section class="search-section">
+                    <div class="search-container">
+                        <input 
+                            v-model="searchQuery"
+                            @keyup.enter="searchWeather"
+                            @keyup="getSearchSuggestions"
+                            @focus="showHistory = searchQuery === ''"
+                            @blur="setTimeout(() => { showSearchSuggestions = false; showHistory = false; }, 200)"
+                            type="text" 
+                            placeholder="Search city... (e.g., Jakarta, Tokyo)"
+                            class="search-input"
+                        >
+                        <button @click="searchWeather" class="search-btn">
+                            {{ loading ? 'Loading...' : 'Search' }}
+                        </button>
+                        <button @click="getGeolocation" class="geo-btn" title="Use current location">
+                            📍
+                        </button>
+
+                        <!-- Search Suggestions Dropdown (NEW) -->
+                        <div v-if="showSearchSuggestions && searchSuggestions.length > 0" class="search-suggestions">
+                            <div class="suggestions-header">
+                                <span>City Suggestions</span>
+                            </div>
+                            <div 
+                                v-for="(city, index) in searchSuggestions"
+                                :key="index"
+                                class="suggestion-item"
+                                @click="selectSuggestion(city)"
+                            >
+                                📍 {{ city.name }}, {{ city.sys?.country || 'N/A' }}
+                            </div>
+                        </div>
+
+                        <!-- Search History Dropdown -->
+                        <div v-if="showHistory && searchHistory.length > 0" class="search-history">
+                            <div class="history-header">
+                                <span>Recent Searches</span>
+                                <button @click.stop="clearHistory" class="history-clear">Clear</button>
+                            </div>
+                            <div 
+                                v-for="item in searchHistory"
+                                :key="item"
+                                class="history-item"
+                                @click="selectFromHistory(item)"
+                            >
+                                🕐 {{ item }}
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Error Message -->
+                    <div v-if="error" class="error-message">
+                        ⚠️ {{ error }}
+                    </div>
+
+                    <!-- Loading State -->
+                    <div v-if="loading" class="loading">
+                        <div class="spinner"></div>
+                        <p>Fetching weather data...</p>
+                    </div>
+
+                    <!-- Weather Alerts -->
+                    <div v-if="getWeatherAlerts().length > 0" class="weather-alerts">
+                        <div 
+                            v-for="(alert, index) in getWeatherAlerts()" 
+                            :key="index"
+                            class="alert"
+                            :class="`alert-${alert.type}`"
+                        >
+                            {{ alert.message }}
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Weather Display -->
+                <section v-if="currentWeather && !loading" class="weather-section">
+                    <div class="weather-card">
+                        <div class="weather-header">
+                            <div>
+                                <h2 class="city-name">{{ currentWeather.name }}, {{ currentWeather.sys.country }}</h2>
+                                <p class="last-updated">Last updated: {{ lastUpdated }}</p>
+                            </div>
+                            <div class="weather-actions">
+                                <button 
+                                    @click="toggleBookmark"
+                                    class="bookmark-btn"
+                                    :class="{ bookmarked: isBookmarked }"
+                                    title="Add to favorites"
+                                >
+                                    {{ isBookmarked ? '⭐' : '☆' }}
+                                </button>
+                                <button @click="addToComparison" class="compare-btn" title="Add to comparison">
+                                    ⚖️
+                                </button>
+                                <button @click="refreshWeather" class="refresh-btn" title="Refresh weather">
+                                    🔄
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Main Temperature Display -->
+                        <div class="weather-main">
+                            <div class="temperature">
+                                <img 
+                                    :src="`https://openweathermap.org/img/wn/${currentWeather.weather[0].icon}@4x.png`"
+                                    :alt="currentWeather.weather[0].main"
+                                    class="weather-icon"
+                                >
+                                <div class="temp-info">
+                                    <span class="temp">{{ displayTemp }}°{{ tempUnit }}</span>
+                                    <span class="description">{{ currentWeather.weather[0].main }}</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Sunrise & Sunset Times (NEW) -->
+                        <div v-if="sunTimes" class="sun-times">
+                            <div class="sun-item">
+                                <span class="sun-label">🌅 Sunrise</span>
+                                <span class="sun-time">{{ sunTimes.sunrise.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }) }}</span>
+                            </div>
+                            <div class="sun-divider"></div>
+                            <div class="sun-item">
+                                <span class="sun-label">🌇 Sunset</span>
+                                <span class="sun-time">{{ sunTimes.sunset.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }) }}</span>
+                            </div>
+                        </div>
+
+                        <!-- Weather Details -->
+                        <div class="weather-details">
+                            <div class="detail-item">
+                                <span class="detail-label">Feels Like</span>
+                                <span class="detail-value">{{ displayFeelsLike }}°{{ tempUnit }}</span>
+                            </div>
+                            <div class="detail-item">
+                                <span class="detail-label">Humidity</span>
+                                <span class="detail-value">{{ currentWeather.main.humidity }}%</span>
+                            </div>
+                            <div class="detail-item">
+                                <span class="detail-label">Wind Speed</span>
+                                <span class="detail-value">{{ (currentWeather.wind.speed * 3.6).toFixed(1) }} km/h</span>
+                            </div>
+                            <div class="detail-item">
+                                <span class="detail-label">Pressure</span>
+                                <span class="detail-value">{{ currentWeather.main.pressure }} hPa</span>
+                            </div>
+                            <div class="detail-item">
+                                <span class="detail-label">Visibility</span>
+                                <span class="detail-value">{{ (currentWeather.visibility / 1000).toFixed(1) }} km</span>
+                            </div>
+                            <div class="detail-item">
+                                <span class="detail-label">Cloudiness</span>
+                                <span class="detail-value">{{ currentWeather.clouds.all }}%</span>
+                            </div>
+                        </div>
+
+                        <!-- Air Quality Index (NEW) -->
+                        <div v-if="airQuality" class="air-quality-section">
+                            <h3 class="section-title">😷 Air Quality Index</h3>
+                            <div class="aqi-card" :style="{ borderLeftColor: aqiColor }">
+                                <div class="aqi-value" :style="{ color: aqiColor }">
+                                    {{ aqiLabel }}
+                                </div>
+                                <div class="aqi-details">
+                                    <p>PM2.5: <strong>{{ airQuality.list[0].components.pm2_5?.toFixed(1) || 'N/A' }} µg/m³</strong></p>
+                                    <p>PM10: <strong>{{ airQuality.list[0].components.pm10?.toFixed(1) || 'N/A' }} µg/m³</strong></p>
+                                    <p>O3: <strong>{{ airQuality.list[0].components.o3?.toFixed(1) || 'N/A' }} µg/m³</strong></p>
+                                    <p>NO2: <strong>{{ airQuality.list[0].components.no2?.toFixed(1) || 'N/A' }} µg/m³</strong></p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Export & Print Buttons -->
+                        <div class="weather-actions-bottom">
+                            <button @click="exportWeatherData" class="action-btn export-btn">
+                                📥 Export JSON
+                            </button>
+                            <button @click="printWeather" class="action-btn print-btn">
+                                🖨️ Print
+                            </button>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Hourly Forecast (NEW) -->
+                <section v-if="hourlyForecast.length > 0 && currentWeather" class="hourly-forecast-section">
+                    <div class="forecast-header">
+                        <h3 class="forecast-title">⏰ Hourly Forecast (24 Hours)</h3>
+                        <button @click="showHourly = !showHourly" class="toggle-btn">
+                            {{ showHourly ? '▼' : '▶' }}
+                        </button>
+                    </div>
+                    
+                    <div v-if="showHourly" class="hourly-forecast-grid">
+                        <div v-for="(hour, index) in hourlyForecast" :key="index" class="hourly-card">
+                            <div class="hourly-time">
+                                {{ new Date(hour.dt * 1000).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}}
+                            </div>
+                            <img 
+                                :src="`https://openweathermap.org/img/wn/${hour.weather[0].icon}@2x.png`"
+                                :alt="hour.weather[0].main"
+                                class="hourly-icon"
+                            >
+                            <div class="hourly-temp">{{ convertTemp(hour.main.temp) }}°{{ tempUnit }}</div>
+                            <div class="hourly-condition">{{ hour.weather[0].main }}</div>
+                            <div class="hourly-pop" v-if="hour.pop">💧 {{ (hour.pop * 100).toFixed(0) }}%</div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 5-Day Forecast (NEW) -->
+                <section v-if="forecast5Day.length > 0 && currentWeather" class="forecast-section">
+                    <div class="forecast-header">
+                        <h3 class="forecast-title">📅 5-Day Forecast</h3>
+                        <button @click="showForecast = !showForecast" class="toggle-btn">
+                            {{ showForecast ? '▼' : '▶' }}
+                        </button>
+                    </div>
+                    
+                    <div v-if="showForecast" class="forecast-grid">
+                        <div v-for="(day, index) in forecast5Day" :key="index" class="forecast-card">
+                            <div class="forecast-date">
+                                {{ new Date(day.dt * 1000).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}}
+                            </div>
+                            <img 
+                                :src="`https://openweathermap.org/img/wn/${day.weather[0].icon}@2x.png`"
+                                :alt="day.weather[0].main"
+                                class="forecast-icon"
+                            >
+                            <div class="forecast-temps">
+                                <span class="temp-high">{{ convertTemp(day.main.temp_max) }}°</span>
+                                <span class="temp-low">{{ convertTemp(day.main.temp_min) }}°</span>
+                            </div>
+                            <div class="forecast-condition">{{ day.weather[0].main }}</div>
+                            <div class="forecast-details">
+                                <span>💧 {{ day.main.humidity }}%</span>
+                                <span>💨 {{ (day.wind.speed * 3.6).toFixed(0) }} km/h</span>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Comparison Section -->
+                <section v-if="comparisonCities.length > 0" class="comparison-section">
+                    <div class="comparison-header">
+                        <h3 class="comparison-title">⚖️ Weather Comparison ({{ comparisonCities.length }})</h3>
+                        <button @click="clearComparison" class="clear-comparison">Clear All</button>
+                    </div>
+                    
+                    <div class="comparison-grid">
+                        <div v-for="city in comparisonCities" :key="city.name" class="comparison-card">
+                            <div class="comparison-card-header">
+                                <h4>{{ city.name }}</h4>
+                                <button @click="removeFromComparison(city.name)" class="remove-comparison">✕</button>
+                            </div>
+                            
+                            <div class="comparison-card-content">
+                                <img 
+                                    :src="`https://openweathermap.org/img/wn/${city.data.weather[0].icon}@2x.png`"
+                                    :alt="city.data.weather[0].main"
+                                >
+                                <div class="comparison-info">
+                                    <p><strong>{{ convertTemp(city.data.main.temp) }}°{{ tempUnit }}</strong></p>
+                                    <p>{{ city.data.weather[0].main }}</p>
+                                    <p>💧 {{ city.data.main.humidity }}%</p>
+                                    <p>💨 {{ (city.data.wind.speed * 3.6).toFixed(1) }} km/h</p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Bookmarks Section -->
+                <section class="bookmarks-section">
+                    <div class="bookmarks-header">
+                        <h3 class="bookmarks-title">⭐ Favorite Cities ({{ bookmarks.length }})</h3>
+                        <button 
+                            v-if="bookmarks.length > 0"
+                            @click="clearAllBookmarks"
+                            class="clear-btn"
+                        >
+                            Clear All
+                        </button>
+                    </div>
+
+                    <div v-if="bookmarks.length === 0" class="empty-state">
+                        <p>No favorite cities yet. Search for a city and click the star to add it!</p>
+                    </div>
+
+                    <div v-else class="bookmarks-grid">
+                        <div 
+                            v-for="bookmark in bookmarks" 
+                            :key="bookmark"
+                            class="bookmark-item"
+                            @click="selectBookmark(bookmark)"
+                        >
+                            <span class="bookmark-name">{{ bookmark }}</span>
+                            <button 
+                                @click.stop="removeBookmark(bookmark)"
+                                class="remove-bookmark"
+                                title="Remove"
+                            >
+                                ✕
+                            </button>
+                        </div>
+                    </div>
+                </section>
+            </main>
+
+            <!-- Footer -->
+            <footer class="footer">
+                <p>🚀 Advanced Weather App • Vue.js 3 • All Features Included ✨</p>
+                <p style="font-size: 0.9rem; margin-top: 5px; opacity: 0.8;">5-Day Forecast • Hourly • Air Quality • Search Autocomplete • Sunrise/Sunset</p>
+            </footer>
+        </div>
+    </div>
+
+    <!-- Vue.js 3 CDN -->
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    
+    <!-- Utilities -->
+    <script src="utils/localStorage.js"></script>
+    <script src="utils/weatherApi.js"></script>
+    
+    <!-- Main App -->
+    <script src="app.js"></script>
+</body>
+</html>
